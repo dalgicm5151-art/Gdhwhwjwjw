@@ -1,0 +1,270 @@
+--- mobile-app/app/src/main/java/dev/hybridserver/mobile/MainActivity.kt
++++ mobile-app/app/src/main/java/dev/hybridserver/mobile/MainActivity.kt
+@@ -34,6 +34,7 @@
+ import org.json.JSONObject
+ import java.io.ByteArrayOutputStream
+ import java.io.IOException
++import java.io.StringReader
+ import java.security.KeyStore
+ import java.nio.ByteBuffer
+ import java.nio.charset.CodingErrorAction
+@@ -193,6 +194,15 @@
+     private lateinit var fileSearch: EditText
+     private lateinit var fileListContainer: LinearLayout
+     private lateinit var fileEditorCard: LinearLayout
++    private lateinit var mainProxyEnabled: CheckBox
++    private lateinit var mainProxyBind: EditText
++    private lateinit var mainProxyPort: EditText
++    private lateinit var mainProxyCount: EditText
++    private lateinit var mainProxyBalancing: Spinner
++    private lateinit var mainProxyBackendFields: List<Triple<EditText, EditText, EditText>>
++    private lateinit var mainProxyFeedback: TextView
++    private var pendingMainProxyLoad = false
++    private var pendingMainProxySave = false
+     private lateinit var output: TextView
+     private val fileEntries = mutableListOf<JSONObject>()
+     private val githubRepositories = mutableListOf<JSONObject>()
+@@ -633,6 +643,62 @@
+         fileCard.addView(fileListContainer, childParams())
+         filesPage.addView(fileCard, sectionParams())
+ 
++        // Main Proxy settings are edited through the existing HCRP file API.
++        val mainProxyCard = card()
++        addSectionTitle(mainProxyCard, if (Locale.getDefault().language == "tr") "Main Proxy ayarları" else "Main Proxy settings")
++        mainProxyCard.addView(Hc.text(this,
++            if (Locale.getDefault().language == "tr")
++                "hybrid.properties dosyasındaki Main Proxy ayarlarını düzenler. Kaydetmeden önce mevcut dosya yeniden okunur."
++            else "Edits the Main Proxy section in hybrid.properties. The current file is re-read before saving.",
++            12f, Hc.muted), childParams())
++        mainProxyEnabled = CheckBox(this).apply {
++            text = if (Locale.getDefault().language == "tr") "Main Proxy etkin" else "Enable Main Proxy"
++            setTextColor(Color.WHITE)
++            buttonTintList = android.content.res.ColorStateList.valueOf(Hc.accent)
++        }
++        mainProxyCard.addView(mainProxyEnabled, childParams())
++        mainProxyBind = field(if (Locale.getDefault().language == "tr") "Dinleme adresi (bind)" else "Bind address")
++        mainProxyBind.setText("0.0.0.0")
++        mainProxyPort = field(if (Locale.getDefault().language == "tr") "Dinleme portu" else "Listen port")
++        mainProxyPort.inputType = android.text.InputType.TYPE_CLASS_NUMBER
++        mainProxyPort.setText("25565")
++        mainProxyBalancing = Spinner(this).apply {
++            background = roundedBackground(Color.rgb(35, 27, 55))
++            adapter = styledSpinnerAdapter(listOf("least-connections"))
++        }
++        mainProxyCount = field(if (Locale.getDefault().language == "tr") "Proxy sayısı (1-3)" else "Proxy count (1-3)")
++        mainProxyCount.inputType = android.text.InputType.TYPE_CLASS_NUMBER
++        mainProxyCount.setText("3")
++        mainProxyCard.addView(mainProxyBind, childParams())
++        mainProxyCard.addView(mainProxyPort, childParams())
++        mainProxyCard.addView(mainProxyBalancing, childParams())
++        mainProxyCard.addView(mainProxyCount, childParams())
++        val backendFields = mutableListOf<Triple<EditText, EditText, EditText>>()
++        for (index in 1..3) {
++            mainProxyCard.addView(Hc.text(this,
++                (if (Locale.getDefault().language == "tr") "Arka uç proxy $index" else "Backend proxy $index"),
++                13f, Color.WHITE, bold = true), childParams())
++            val nameField = field(if (Locale.getDefault().language == "tr") "Proxy adı" else "Proxy name")
++            nameField.setText(listOf("Velocity-A", "BungeeCord-B", "Waterfall-C")[index - 1])
++            val hostField = field(if (Locale.getDefault().language == "tr") "Proxy adresi" else "Proxy host")
++            hostField.setText("127.0.0.1")
++            val portField = field(if (Locale.getDefault().language == "tr") "Proxy portu" else "Proxy port")
++            portField.inputType = android.text.InputType.TYPE_CLASS_NUMBER
++            portField.setText((25570 + index).toString())
++            mainProxyCard.addView(nameField, childParams())
++            mainProxyCard.addView(hostField, childParams())
++            mainProxyCard.addView(portField, childParams())
++            backendFields += Triple(nameField, hostField, portField)
++        }
++        mainProxyBackendFields = backendFields
++        mainProxyFeedback = Hc.text(this, "", 11f, Hc.muted)
++        mainProxyCard.addView(mainProxyFeedback, childParams())
++        mainProxyCard.addView(actionRow(
++            button(if (Locale.getDefault().language == "tr") "Ayarları yükle" else "Load settings") { loadMainProxySettings() },
++            button(if (Locale.getDefault().language == "tr") "Ayarları kaydet" else "Save settings", Color.rgb(124, 58, 237)) { saveMainProxySettings() }
++        ), childParams())
++        filesPage.addView(mainProxyCard, sectionParams())
++
+         fileEditorCard = card().apply { visibility = View.GONE }
+         addSectionTitle(fileEditorCard, R.string.file_editor)
+         filePath = field(R.string.file_path_hint)
+@@ -1464,6 +1530,16 @@
+         }
+     }
+ 
++    private fun field(hint: String) = EditText(this).apply {
++        this.hint = hint
++        setSingleLine(true)
++        textSize = 15f
++        setTextColor(Color.WHITE)
++        setHintTextColor(Color.rgb(157, 145, 177))
++        setPadding(dp(14), dp(12), dp(14), dp(12))
++        background = Hc.shape(context, Hc.surface, radius = 24)
++    }
++
+     private fun field(hintResource: Int) = EditText(this).apply {
+         hint = getString(hintResource)
+         setSingleLine(true)
+@@ -1708,6 +1784,88 @@
+         request("COMMAND", JSONObject().put("server", name).put("command", text))
+     }
+ 
++    private fun loadMainProxySettings() {
++        if (hcrpClient == null) return show(getString(R.string.error_profile_required))
++        pendingMainProxyLoad = true
++        pendingMainProxySave = false
++        mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "hybrid.properties okunuyor…" else "Reading hybrid.properties…"
++        request("FILE_READ", JSONObject().put("path", "hybrid.properties"))
++    }
++
++    private fun saveMainProxySettings() {
++        val listenPort = mainProxyPort.text.toString().toIntOrNull()
++        val count = mainProxyCount.text.toString().toIntOrNull()
++        if (listenPort !in 1..65535 || count !in 1..3) {
++            mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Port 1-65535, proxy sayısı 1-3 olmalı." else "Port must be 1-65535 and proxy count 1-3."
++            return
++        }
++        for (index in 0 until count) {
++            val (name, backendHost, backendPort) = mainProxyBackendFields[index]
++            if (name.text.toString().isBlank() || backendHost.text.toString().isBlank() || backendPort.text.toString().toIntOrNull() !in 1..65535) {
++                mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Proxy ${index + 1} alanlarını kontrol et." else "Check backend proxy ${index + 1} fields."
++                return
++            }
++        }
++        if (hcrpClient == null) return show(getString(R.string.error_profile_required))
++        pendingMainProxySave = true
++        pendingMainProxyLoad = false
++        mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Mevcut ayarlar okunuyor…" else "Reading current settings…"
++        request("FILE_READ", JSONObject().put("path", "hybrid.properties"))
++    }
++
++    private fun applyMainProxyProperties(text: String) {
++        val props = java.util.Properties()
++        runCatching { props.load(StringReader(text)) }
++        mainProxyEnabled.isChecked = props.getProperty("main-proxy.enabled", "false").toBoolean()
++        val bind = props.getProperty("main-proxy.bind", "0.0.0.0:25565")
++        mainProxyBind.setText(bind.substringBeforeLast(':', "0.0.0.0"))
++        mainProxyPort.setText(bind.substringAfterLast(':', "25565"))
++        mainProxyCount.setText(props.getProperty("main-proxy.proxy-count", "3"))
++        val balancing = props.getProperty("main-proxy.balancing", "least-connections")
++        mainProxyBalancing.setSelection((0 until mainProxyBalancing.count).firstOrNull {
++            mainProxyBalancing.getItemAtPosition(it).toString() == balancing
++        } ?: 0)
++        for (index in 1..3) {
++            val (name, backendHost, backendPort) = mainProxyBackendFields[index - 1]
++            name.setText(props.getProperty("main-proxy.proxy.$index.name", listOf("Velocity-A", "BungeeCord-B", "Waterfall-C")[index - 1]))
++            backendHost.setText(props.getProperty("main-proxy.proxy.$index.host", "127.0.0.1"))
++            backendPort.setText(props.getProperty("main-proxy.proxy.$index.port", (25570 + index).toString()))
++        }
++        mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Ayarlar yüklendi." else "Settings loaded."
++    }
++
++    private fun updateMainProxyProperties(original: String): String {
++        val values = linkedMapOf(
++            "main-proxy.enabled" to mainProxyEnabled.isChecked.toString(),
++            "main-proxy.bind" to "${mainProxyBind.text.toString().trim().ifBlank { "0.0.0.0" }}:${mainProxyPort.text.toString().trim()}",
++            "main-proxy.proxy-count" to mainProxyCount.text.toString().trim(),
++            "main-proxy.balancing" to mainProxyBalancing.selectedItem.toString(),
++            "main-proxy.connect-timeout-ms" to "1500",
++            "main-proxy.health-check-interval-ms" to "3000"
++        )
++        val count = mainProxyCount.text.toString().toIntOrNull()?.coerceIn(1, 3) ?: 3
++        for (index in 1..3) {
++            val (name, backendHost, backendPort) = mainProxyBackendFields[index - 1]
++            if (index <= count) {
++                values["main-proxy.proxy.$index.name"] = name.text.toString().trim()
++                values["main-proxy.proxy.$index.host"] = backendHost.text.toString().trim()
++                values["main-proxy.proxy.$index.port"] = backendPort.text.toString().trim()
++            }
++        }
++        val lines = original.lines().toMutableList()
++        val seen = mutableSetOf<String>()
++        val output = lines.mapNotNull { line ->
++            val trimmed = line.trim()
++            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) return@mapNotNull line
++            val key = trimmed.substringBefore('=').substringBefore(':').trim()
++            if (key in values) {
++                if (!seen.add(key)) null else "$key=${values.getValue(key)}"
++            } else line
++        }.toMutableList()
++        values.forEach { (key, value) -> if (seen.add(key)) output.add("$key=$value") }
++        return output.joinToString("\n").trimEnd() + "\n"
++    }
++
+     private fun browseFiles() {
+         if (hcrpClient == null) return show(getString(R.string.error_profile_required))
+         filePathLabel.text = if (currentDirectory.isBlank()) "/" else "/$currentDirectory"
+@@ -2964,16 +3122,30 @@
+                     "FILE_READ" -> {
+                         val text = response.optString("text")
+                         val path = response.optString("path")
+-                        runOnUiThread {
+-                            filePath.setText(path)
+-                            fileContent.setText(text)
+-                            fileEditorCard.visibility = View.VISIBLE
+-                            if (exportAfterRead) {
+-                                exportAfterRead = false
+-                                exportFile()
++                        if (path == "hybrid.properties" && (pendingMainProxyLoad || pendingMainProxySave)) {
++                            val saving = pendingMainProxySave
++                            pendingMainProxyLoad = false
++                            pendingMainProxySave = false
++                            if (saving) {
++                                val updated = updateMainProxyProperties(text)
++                                request("FILE_WRITE", JSONObject().put("path", "hybrid.properties").put("text", updated))
++                                runOnUiThread { mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Ayarlar kaydediliyor…" else "Saving settings…" }
++                            } else {
++                                runOnUiThread { applyMainProxyProperties(text) }
++                            }
++                            "Main Proxy settings ${if (saving) "saving" else "loaded"}"
++                        } else {
++                            runOnUiThread {
++                                filePath.setText(path)
++                                fileContent.setText(text)
++                                fileEditorCard.visibility = View.VISIBLE
++                                if (exportAfterRead) {
++                                    exportAfterRead = false
++                                    exportFile()
++                                }
+                             }
++                            getString(R.string.file_loaded, path)
+                         }
+-                        getString(R.string.file_loaded, path)
+                     }
+                     "CONSOLE" -> {
+                         val server = response.optString("server")
+@@ -3078,7 +3250,12 @@
+                         JSONObject(data).optJSONArray("backups")?.toString(2) ?: data
+                     }
+                     "FILE_WRITE" -> {
+-                        runOnUiThread { browseFiles() }
++                        runOnUiThread {
++                            if (payload.optString("path") == "hybrid.properties") {
++                                mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Main Proxy ayarları kaydedildi." else "Main Proxy settings saved."
++                            }
++                            browseFiles()
++                        }
+                         response.optString("message")
+                     }
+                     "FILE_DELETE" -> {
+@@ -3097,7 +3274,20 @@
+                 rendered
+             }.getOrElse {
+                 failed = true
+-                if (type == "FILE_READ") exportAfterRead = false
++                if (type == "FILE_READ") {
++                    exportAfterRead = false
++                    if (pendingMainProxySave) {
++                        pendingMainProxySave = false
++                        runOnUiThread {
++                            val updated = updateMainProxyProperties("")
++                            request("FILE_WRITE", JSONObject().put("path", "hybrid.properties").put("text", updated))
++                            mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Yeni hybrid.properties oluşturuluyor…" else "Creating hybrid.properties…"
++                        }
++                    } else if (pendingMainProxyLoad) {
++                        pendingMainProxyLoad = false
++                        runOnUiThread { applyMainProxyProperties("") }
++                    }
++                }
+                 getString(R.string.request_failed, it.message ?: it.javaClass.simpleName)
+             }
+             if (failed || type !in setOf("CONSOLE", "FILE_LIST", "FILE_READ")) {

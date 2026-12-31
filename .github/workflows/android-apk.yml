@@ -3,8 +3,9 @@ name: Build Hybrid Core Mobile APK
 on:
   push:
     paths:
-      - "mobile-app/**"
       - "hybrid-core-kaynak.zip"
+      - ".github/patches/**"
+      - ".github/build/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
@@ -18,12 +19,16 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Extract uploaded source archive
+      - name: Extract mobile source archive
         run: |
-          if [ -f hybrid-core-kaynak.zip ]; then
-            unzip -q hybrid-core-kaynak.zip -d .
-          fi
+          unzip -q hybrid-core-kaynak.zip -d .
           test -f mobile-app/app/build.gradle.kts
+
+      - name: Apply Main Proxy mobile source update
+        run: |
+          patch --batch --forward -p0 < .github/patches/main-proxy-mobile.patch
+          cp .github/build/mobile-root-build.gradle.kts mobile-app/build.gradle.kts
+          test -f mobile-app/app/src/main/java/dev/hybridserver/mobile/MainActivity.kt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
