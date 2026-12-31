@@ -104,7 +104,7 @@
      private fun field(hintResource: Int) = EditText(this).apply {
          hint = getString(hintResource)
          setSingleLine(true)
-@@ -1708,6 +1784,88 @@
+@@ -1708,6 +1784,89 @@
          request("COMMAND", JSONObject().put("server", name).put("command", text))
      }
  
@@ -119,13 +119,14 @@
 +    private fun saveMainProxySettings() {
 +        val listenPort = mainProxyPort.text.toString().toIntOrNull()
 +        val count = mainProxyCount.text.toString().toIntOrNull()
-+        if (listenPort !in 1..65535 || count !in 1..3) {
++        if (listenPort == null || listenPort !in 1..65535 || count == null || count !in 1..3) {
 +            mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Port 1-65535, proxy sayısı 1-3 olmalı." else "Port must be 1-65535 and proxy count 1-3."
 +            return
 +        }
 +        for (index in 0 until count) {
 +            val (name, backendHost, backendPort) = mainProxyBackendFields[index]
-+            if (name.text.toString().isBlank() || backendHost.text.toString().isBlank() || backendPort.text.toString().toIntOrNull() !in 1..65535) {
++            val parsedBackendPort = backendPort.text.toString().toIntOrNull()
++            if (name.text.toString().isBlank() || backendHost.text.toString().isBlank() || parsedBackendPort == null || parsedBackendPort !in 1..65535) {
 +                mainProxyFeedback.text = if (Locale.getDefault().language == "tr") "Proxy ${index + 1} alanlarını kontrol et." else "Check backend proxy ${index + 1} fields."
 +                return
 +            }
@@ -193,7 +194,7 @@
      private fun browseFiles() {
          if (hcrpClient == null) return show(getString(R.string.error_profile_required))
          filePathLabel.text = if (currentDirectory.isBlank()) "/" else "/$currentDirectory"
-@@ -2964,16 +3122,30 @@
+@@ -2964,16 +3123,30 @@
                      "FILE_READ" -> {
                          val text = response.optString("text")
                          val path = response.optString("path")
@@ -232,7 +233,7 @@
                      }
                      "CONSOLE" -> {
                          val server = response.optString("server")
-@@ -3078,7 +3250,12 @@
+@@ -3078,7 +3251,12 @@
                          JSONObject(data).optJSONArray("backups")?.toString(2) ?: data
                      }
                      "FILE_WRITE" -> {
@@ -246,7 +247,7 @@
                          response.optString("message")
                      }
                      "FILE_DELETE" -> {
-@@ -3097,7 +3274,20 @@
+@@ -3097,7 +3275,20 @@
                  rendered
              }.getOrElse {
                  failed = true
